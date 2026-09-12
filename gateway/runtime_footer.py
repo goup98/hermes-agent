@@ -43,22 +43,6 @@ def _env_cwd() -> str:
     return terminal_env("TERMINAL_CWD", "")
 
 
-def _coerce_fields(value):
-    """Accept list/tuple or a string form like "[a, b, c]" (legacy user configs)."""
-    if isinstance(value, (list, tuple)) and value:
-        return [str(f) for f in value]
-    if isinstance(value, str) and value.strip():
-        import ast
-        try:
-            parsed = ast.literal_eval(value)
-            if isinstance(parsed, (list, tuple)) and parsed:
-                return [str(f) for f in parsed]
-        except (ValueError, SyntaxError):
-            pass
-        return [s.strip() for s in value.strip("[]()").split(",") if s.strip()]
-    return None
-
-
 def resolve_footer_config(user_config: dict[str, Any] | None, platform_key: str | None = None) -> dict[str, Any]:
     """Resolve effective footer config: defaults (enabled=False) <
     ``display.runtime_footer`` < ``display.platforms.<platform_key>.runtime_footer``."""
@@ -71,9 +55,8 @@ def resolve_footer_config(user_config: dict[str, Any] | None, platform_key: str 
             continue
         if "enabled" in section:
             resolved["enabled"] = bool(section.get("enabled"))
-        coerced = _coerce_fields(section.get("fields"))
-        if coerced:
-            resolved["fields"] = coerced
+        if isinstance(section.get("fields"), list) and section["fields"]:
+            resolved["fields"] = [str(f) for f in section["fields"]]
     return resolved
 
 
@@ -106,8 +89,7 @@ def format_runtime_footer(*, model: Optional[str], context_tokens: int,
         # Skipped when the caller did not measure (None) or the value is negative.
         "latency": lambda: _format_latency(turn_seconds) if turn_seconds is not None and turn_seconds >= 0 else "",
         "cwd": lambda: _home_relative_cwd(cwd or _env_cwd()),
-        # "timing" is a latency alias for legacy configs; "api_calls" needs the caller to pass a count.
-        "timing": lambda: f"⏱️ {turn_seconds:.1f}s" if turn_seconds is not None and turn_seconds >= 0 else "",
+        # "api_calls" needs the caller to pass a count (gateway/run_turn.py).
         "api_calls": lambda: f"🔢 {api_calls} call{'s' if api_calls != 1 else ''}" if api_calls > 0 else "",
     }
     return _SEP.join(v for field in fields if (render := renderers.get(field)) and (v := render()))

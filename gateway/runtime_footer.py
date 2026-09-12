@@ -43,6 +43,22 @@ def _env_cwd() -> str:
     return terminal_env("TERMINAL_CWD", "")
 
 
+def _coerce_fields(value):
+    """Accept list/tuple or a string form like "[a, b, c]" (legacy user configs)."""
+    if isinstance(value, (list, tuple)) and value:
+        return [str(f) for f in value]
+    if isinstance(value, str) and value.strip():
+        import ast
+        try:
+            parsed = ast.literal_eval(value)
+            if isinstance(parsed, (list, tuple)) and parsed:
+                return [str(f) for f in parsed]
+        except (ValueError, SyntaxError):
+            pass
+        return [s.strip() for s in value.strip("[]()").split(",") if s.strip()]
+    return None
+
+
 def resolve_footer_config(user_config: dict[str, Any] | None, platform_key: str | None = None) -> dict[str, Any]:
     """Resolve effective footer config: defaults (enabled=False) <
     ``display.runtime_footer`` < ``display.platforms.<platform_key>.runtime_footer``."""
@@ -55,8 +71,9 @@ def resolve_footer_config(user_config: dict[str, Any] | None, platform_key: str 
             continue
         if "enabled" in section:
             resolved["enabled"] = bool(section.get("enabled"))
-        if isinstance(section.get("fields"), list) and section["fields"]:
-            resolved["fields"] = [str(f) for f in section["fields"]]
+        coerced = _coerce_fields(section.get("fields"))
+        if coerced:
+            resolved["fields"] = coerced
     return resolved
 
 
@@ -74,6 +91,7 @@ def _format_latency(seconds: float) -> str:
 def format_runtime_footer(*, model: Optional[str], context_tokens: int,
                           context_length: Optional[int], cwd: Optional[str] = None,
                           turn_seconds: Optional[float] = None,
+                          api_calls: int = 0,
                           fields: Iterable[str] = _DEFAULT_FIELDS) -> str:
     """Render the footer line, or "" if no fields have data. Fields whose data is missing (and
     unknown field names) are skipped silently — a partial footer beats ``?%`` or empty slots."""
@@ -88,13 +106,17 @@ def format_runtime_footer(*, model: Optional[str], context_tokens: int,
         # Skipped when the caller did not measure (None) or the value is negative.
         "latency": lambda: _format_latency(turn_seconds) if turn_seconds is not None and turn_seconds >= 0 else "",
         "cwd": lambda: _home_relative_cwd(cwd or _env_cwd()),
+        # "timing" is a latency alias for legacy configs; "api_calls" needs the caller to pass a count.
+        "timing": lambda: f"⏱️ {turn_seconds:.1f}s" if turn_seconds is not None and turn_seconds >= 0 else "",
+        "api_calls": lambda: f"🔢 {api_calls} call{'s' if api_calls != 1 else ''}" if api_calls > 0 else "",
     }
     return _SEP.join(v for field in fields if (render := renderers.get(field)) and (v := render()))
 
 
 def build_footer_line(*, user_config: dict[str, Any] | None, platform_key: str | None,
                       model: Optional[str], context_tokens: int, context_length: Optional[int],
-                      cwd: Optional[str] = None, turn_seconds: Optional[float] = None) -> str:
+                      cwd: Optional[str] = None, turn_seconds: Optional[float] = None,
+                      api_calls: int = 0) -> str:
     """Entry point for gateway/run.py: footer text, or "" when disabled / no data. Callers append it
     to the final response themselves, preserving a single blank line of separation.
     ``turn_seconds`` is the caller-measured (``time.monotonic()``) run duration; ``None`` skips the
@@ -104,4 +126,5 @@ def build_footer_line(*, user_config: dict[str, Any] | None, platform_key: str |
         return ""
     return format_runtime_footer(model=model, context_tokens=context_tokens,
                                  context_length=context_length, cwd=cwd, turn_seconds=turn_seconds,
+                                 api_calls=api_calls,
                                  fields=cfg.get("fields") or _DEFAULT_FIELDS)

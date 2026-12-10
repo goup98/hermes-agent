@@ -1176,7 +1176,11 @@ def restore_primary_runtime(agent) -> bool:
             agent.reasoning_config = dict(saved_reasoning)
         agent._fallback_activated = False
         agent._fallback_index = 0
-        agent._rate_limit_backoff_count = 0
+        # NOTE: _rate_limit_backoff_count is NOT reset here. It must only reset
+        # when the primary model actually succeeds after recovery — resetting
+        # on every restore_primary_runtime call (which runs before the API
+        # call) makes backoff accumulate to 0 every turn, so exponential
+        # backoff (60s → 2m → 4m → ...) never kicks in. See #29702 follow-up.
         # Reset the stale-call circuit breaker: its streak measured the fallback provider.
         from agent.chat_completion_helpers import _reset_stale_streak, rewrite_prompt_model_identity
         _reset_stale_streak(agent)

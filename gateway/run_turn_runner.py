@@ -1741,6 +1741,15 @@ class TurnRunner:
             turn_route, platform_key, combined_ephemeral, max_iterations, reasoning_config, pr,
         )
         self._wire_turn_agent_callbacks(agent, turn_route, reasoning_config, stream_delta_cb, interim_cb, want_interim)
+        # Carry the rate-limit backoff state across turns: the gateway builds a FRESH AIAgent
+        # per run, so without this the counter resets to 0 every turn and exponential backoff
+        # (60s → 2m → 4m → ...) never accumulates. See #167369.
+        _state = runner._peek_session_state(ctx.session_key)
+        if _state is not None:
+            agent._rate_limit_backoff_count = _state.persistent.rate_limit_backoff_count
+            _rl_until = getattr(_state.persistent, "rate_limited_until", 0)
+            if _rl_until:
+                agent._rate_limited_until = _rl_until
         agent_history, observed_group_context, history_media_paths = self._load_turn_history(agent, reused_cached_agent)
         persist_msg, persist_ts = self._prepare_turn_message(agent_history)
         result = self._run_conversation_with_approval(agent, agent_history, observed_group_context, persist_msg, persist_ts)
@@ -1761,6 +1770,16 @@ class TurnRunner:
             "context_length": (getattr(comp, "context_length", 0) or 0) if has_comp else 0,
         }
         compacted_in_place, effective_session_id, history_offset = self._sync_session_after_run(agent_history)
+        # Write back the rate-limit backoff state so the next turn's fresh AIAgent starts
+        # from the accumulated value (not 0). See #167369.
+        _state = runner._peek_session_state(ctx.session_key)
+        if _state is not None:
+            _state.persistent.rate_limit_backoff_count = getattr(
+                agent, "_rate_limit_backoff_count", 0,
+            )
+            _rl_until = getattr(agent, "_rate_limited_until", 0)
+            if _rl_until:
+                _state.persistent.rate_limited_until = _rl_until
         # failure_reason must survive the empty-response path too (TUI billing, transient-failure
         # persistence). compression_deferred (soft lock-contention defer) is distinct from
         # compression_exhausted so the gateway never auto-resets a session a concurrent compressor is

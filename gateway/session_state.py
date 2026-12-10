@@ -79,6 +79,15 @@ class PersistentState:
     # not). gateway.run mirrors this value to the DB keyed by session_key so the same semantics also survive
     # gateway restarts.
     hygiene_failure_streak: int = 0
+    # Consecutive primary-model rate-limit backoff count. Survives turn/boundary resets so
+    # exponential backoff (60s → 2m → 4m → ...) accumulates across turns within a conversation.
+    # PROCESS-LOCAL: gateway restart resets to 0 (same as hygiene_failure_streak).
+    # Reset on primary-model success (chat_completion_helpers), NOT on restore_primary_runtime.
+    rate_limit_backoff_count: int = 0
+    # Monotonic timestamp until which the primary is in rate-limit cooldown. Survives turn/boundary
+    # resets alongside rate_limit_backoff_count so restore_primary_runtime's cooldown gate
+    # (agent_runtime_helpers.py:1118) works across turns. PROCESS-LOCAL.
+    rate_limited_until: float = 0.0
 
 
 @dataclass
